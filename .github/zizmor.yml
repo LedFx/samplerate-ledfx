@@ -10,9 +10,13 @@
 #   pull-requests: write only (comments); release-please.yml for contents,
 #   pull-requests and issues, to open the release PR and push the tag and
 #   draft release. Publishing stays behind the pypi environment in ci.yml.
+# - dangerous-triggers/runner-retry.yml: workflow_run that checks out nothing
+#   and sends only run and job ids to the API; it re-runs CI jobs no hosted
+#   runner picked up.
 rules:
   dangerous-triggers:
     ignore:
+      - runner-retry.yml
       - lint-notify.yml
   secrets-outside-env:
     ignore:
