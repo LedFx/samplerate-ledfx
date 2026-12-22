@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/LedFx/samplerate-ledfx/compare/v0.5.0...v0.5.1) (2026-12-22)
+
+
+### Performance Improvements
+
+* reuse the mono sinc converters' coefficients at a constant ratio ([#67](https://github.com/LedFx/samplerate-ledfx/issues/67)) ([0786f41](https://github.com/LedFx/samplerate-ledfx/commit/0786f411c875e62eded93c95cb74beeccbebaf77))
+
 ## [0.5.0](https://github.com/LedFx/samplerate-ledfx/compare/v0.4.0...v0.5.0) (2026-12-16)
 
 
