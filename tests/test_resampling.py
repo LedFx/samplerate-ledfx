@@ -132,7 +132,10 @@ def test_resample_many_channels(converter_type, num_channels, ratio):
     # input in groups of channels (tuxu/python-samplerate#40). libsamplerate's
     # output length can differ by a frame between channel counts
     # (libsamplerate#206), so compare each channel with its own mono
-    # conversion over their common length: the samples are the same.
+    # conversion over their common length: the samples are the same. The mono
+    # sinc converters add in another order (external/patches/0002), so theirs
+    # are the same to within float rounding.
+    atol = 0 if converter_type == "linear" else 2e-6
     rng = np.random.default_rng(0)
     data = rng.standard_normal((1000, num_channels)).astype(np.float32)
     output = samplerate.resample(data, ratio, converter_type)
@@ -143,7 +146,7 @@ def test_resample_many_channels(converter_type, num_channels, ratio):
         )
         assert abs(len(mono) - len(output)) <= 1
         n = min(len(mono), len(output))
-        np.testing.assert_array_equal(output[:n, ch], mono[:n])
+        np.testing.assert_allclose(output[:n, ch], mono[:n], rtol=0, atol=atol)
 
 
 @pytest.mark.parametrize("num_channels", [1, 2])

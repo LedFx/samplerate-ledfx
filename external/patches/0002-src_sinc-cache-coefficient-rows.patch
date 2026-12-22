@@ -1,0 +1,304 @@
+Ours, not offered upstream yet.
+
+The mono sinc converter interpolates every filter coefficient again for every
+output sample. At a constant ratio of small integers (48 to 30 kHz is 5/8,
+44.1 to 30 kHz is 100/147) the same few sets repeat, so keep them and only
+multiply and add. The filter, the buffering and the block sizes don't change;
+the output differs from the original's by float rounding only.
+LedFx resamples every audio block this way, 60 times a second.
+
+diff --git a/src/src_sinc.c b/src/src_sinc.c
+index 716c4a4..12acf4f 100644
+--- a/src/src_sinc.c
++++ b/src/src_sinc.c
+@@ -18,6 +18,16 @@
+ 
+ #include "common.h"
+ 
++#if defined (HAVE_SSE2_INTRINSICS)
++/* With USE_TARGET_ATTRIBUTE only functions marked for it may use SSE2. */
++#ifndef USE_TARGET_ATTRIBUTE
++#define	DOT_PRODUCT_SSE2
++#endif
++#elif defined (__ARM_NEON) || defined (_M_ARM64)
++#include <arm_neon.h>
++#define	DOT_PRODUCT_NEON
++#endif
++
+ #define	SINC_MAGIC_MARKER	MAKE_MAGIC (' ', 's', 'i', 'n', 'c', ' ')
+ 
+ /*========================================================================================
+@@ -53,6 +63,29 @@ typedef int _CHECK_SHIFT_BITS[2 * (SHIFT_BITS < sizeof (increment_t) * 8 - 1) -
+   #include "high_qual_coeffs.h"
+ #endif
+ 
++/*
++** At a constant ratio L / M of small integers the filter positions repeat every
++** L output samples, and so do the interpolated coefficients. The mono converter
++** keeps one row of them per position, and only multiplies and adds.
++**
++** Every row records the start_filter_index it was made for, and is made again if
++** that does not match: a wrong guess of the period costs time, not accuracy.
++*/
++#define	ROW_CACHE_MAX_ROWS		1024
++#define	ROW_CACHE_MAX_COEFFS	65536
++
++typedef struct
++{	increment_t	start_filter_index ;	/* -1 : not made yet. */
++	int			left, count ;			/* Samples before b_current, samples in all. */
++} COEFF_ROW ;
++
++typedef struct
++{	double		src_ratio, scale ;
++	int			rows, stride, next ;	/* rows == 0 : no short period, or no memory. */
++	COEFF_ROW	*row ;
++	float		*coeffs ;
++} ROW_CACHE ;
++
+ typedef struct
+ {	int		sinc_magic_marker ;
+ 
+@@ -71,6 +104,8 @@ typedef struct
+ 	double left_calc [MAX_CHANNELS], right_calc [MAX_CHANNELS] ;
+ 
+ 	float	*buffer ;
++
++	ROW_CACHE	cache ;
+ } SINC_FILTER ;
+ 
+ static SRC_ERROR sinc_multichan_vari_process (SRC_STATE *state, SRC_DATA *data) ;
+@@ -81,6 +116,7 @@ static SRC_ERROR sinc_mono_vari_process (SRC_STATE *state, SRC_DATA *data) ;
+ 
+ static SRC_ERROR prepare_data (SINC_FILTER *filter, int channels, SRC_DATA *data, int half_filter_chan_len) WARN_UNUSED ;
+ 
++static void row_cache_free (ROW_CACHE *cache) ;
+ static void sinc_reset (SRC_STATE *state) ;
+ static SRC_STATE *sinc_copy (SRC_STATE *state) ;
+ static void sinc_close (SRC_STATE *state) ;
+@@ -349,6 +385,7 @@ sinc_copy (SRC_STATE *state)
+ 		return NULL ;
+ 	}
+ 	memcpy (to_filter, from_filter, sizeof (SINC_FILTER)) ;
++	memset (&to_filter->cache, 0, sizeof (to_filter->cache)) ; /* The copy makes its own. */
+ 	to_filter->buffer = (float *) malloc (sizeof (float) * (from_filter->b_len + state->channels)) ;
+ 	if (!to_filter->buffer)
+ 	{
+@@ -427,12 +464,157 @@ calc_output_single (SINC_FILTER *filter, increment_t increment, increment_t star
+ 	return (left + right) ;
+ } /* calc_output_single */
+ 
++static void
++row_cache_free (ROW_CACHE *cache)
++{	free (cache->row) ;
++	free (cache->coeffs) ;
++	memset (cache, 0, sizeof (*cache)) ;
++} /* row_cache_free */
++
++static void
++row_cache_init (SINC_FILTER *filter, double src_ratio, increment_t increment)
++{	ROW_CACHE	*cache = &filter->cache ;
++	double		step = 1.0 / src_ratio, turns ;
++	int			rows, stride, k ;
++
++	row_cache_free (cache) ;
++	cache->src_ratio = src_ratio ;
++
++	/* The most samples a row can need, rounded up to a multiple of 4. */
++	stride = (2 * (int_to_fp (filter->coeff_half_len) / increment + 1) + 3) & ~3 ;
++
++	for (rows = 1 ; ; rows ++)
++	{	if (rows > ROW_CACHE_MAX_ROWS || rows > ROW_CACHE_MAX_COEFFS / stride)
++			return ;
++		turns = rows * step ;
++		if (fabs (turns - floor (turns + 0.5)) < 1e-9)
++			break ;
++		} ;
++
++	cache->row = (COEFF_ROW *) malloc (rows * sizeof (COEFF_ROW)) ;
++	cache->coeffs = (float *) malloc ((size_t) rows * stride * sizeof (float)) ;
++	if (cache->row == NULL || cache->coeffs == NULL)
++	{	row_cache_free (cache) ;
++		cache->src_ratio = src_ratio ;
++		return ;
++		} ;
++
++	for (k = 0 ; k < rows ; k++)
++		cache->row [k].start_filter_index = -1 ;
++	cache->rows = rows ;
++	cache->stride = stride ;
++	cache->scale = (src_ratio < 1.0 ? src_ratio : 1.0) ;
++} /* row_cache_init */
++
++static inline float
++interpolated_coeff (const SINC_FILTER *filter, increment_t filter_index)
++{	int indx = fp_to_int (filter_index) ;
++
++	return (float) (filter->cache.scale * (filter->coeffs [indx] + fp_to_double (filter_index) *
++						(filter->coeffs [indx + 1] - filter->coeffs [indx]))) ;
++} /* interpolated_coeff */
++
++/* The coefficients calc_output_single uses, in the order of the samples. They
++** hold the output's scale: a sum scaled afterwards could overflow a float. */
++static void
++row_make (const SINC_FILTER *filter, COEFF_ROW *row, float *coeffs, increment_t increment, increment_t start_filter_index)
++{	increment_t	max_filter_index = int_to_fp (filter->coeff_half_len) ;
++	int			left, right, k ;
++
++	left = (max_filter_index - start_filter_index) / increment ;
++	right = (max_filter_index - (increment - start_filter_index)) / increment ;
++
++	for (k = left ; k >= 0 ; k--)
++		*coeffs++ = interpolated_coeff (filter, start_filter_index + k * increment) ;
++	for (k = 0 ; k <= right ; k++)
++		*coeffs++ = interpolated_coeff (filter, increment - start_filter_index + k * increment) ;
++
++	row->start_filter_index = start_filter_index ;
++	row->left = left ;
++	row->count = left + 1 + right + 1 ;
++} /* row_make */
++
++static inline float
++dot_product (const float *a, const float *b, int count)
++{	float	sum ;
++	int		k = 0 ;
++
++#if defined (DOT_PRODUCT_SSE2)
++	__m128	s0 = _mm_setzero_ps (), s1 = s0, s2 = s0, s3 = s0 ;
++
++	for ( ; k + 16 <= count ; k += 16)
++	{	s0 = _mm_add_ps (s0, _mm_mul_ps (_mm_loadu_ps (a + k), _mm_loadu_ps (b + k))) ;
++		s1 = _mm_add_ps (s1, _mm_mul_ps (_mm_loadu_ps (a + k + 4), _mm_loadu_ps (b + k + 4))) ;
++		s2 = _mm_add_ps (s2, _mm_mul_ps (_mm_loadu_ps (a + k + 8), _mm_loadu_ps (b + k + 8))) ;
++		s3 = _mm_add_ps (s3, _mm_mul_ps (_mm_loadu_ps (a + k + 12), _mm_loadu_ps (b + k + 12))) ;
++		} ;
++	for ( ; k + 4 <= count ; k += 4)
++		s0 = _mm_add_ps (s0, _mm_mul_ps (_mm_loadu_ps (a + k), _mm_loadu_ps (b + k))) ;
++	s0 = _mm_add_ps (_mm_add_ps (s0, s1), _mm_add_ps (s2, s3)) ;
++	s0 = _mm_add_ps (s0, _mm_movehl_ps (s0, s0)) ;
++	sum = _mm_cvtss_f32 (_mm_add_ss (s0, _mm_shuffle_ps (s0, s0, 1))) ;
++#elif defined (DOT_PRODUCT_NEON)
++	float32x4_t	s0 = vdupq_n_f32 (0.0f), s1 = s0, s2 = s0, s3 = s0 ;
++	float32x2_t	half ;
++
++	for ( ; k + 16 <= count ; k += 16)
++	{	s0 = vmlaq_f32 (s0, vld1q_f32 (a + k), vld1q_f32 (b + k)) ;
++		s1 = vmlaq_f32 (s1, vld1q_f32 (a + k + 4), vld1q_f32 (b + k + 4)) ;
++		s2 = vmlaq_f32 (s2, vld1q_f32 (a + k + 8), vld1q_f32 (b + k + 8)) ;
++		s3 = vmlaq_f32 (s3, vld1q_f32 (a + k + 12), vld1q_f32 (b + k + 12)) ;
++		} ;
++	for ( ; k + 4 <= count ; k += 4)
++		s0 = vmlaq_f32 (s0, vld1q_f32 (a + k), vld1q_f32 (b + k)) ;
++	s0 = vaddq_f32 (vaddq_f32 (s0, s1), vaddq_f32 (s2, s3)) ;
++	half = vadd_f32 (vget_low_f32 (s0), vget_high_f32 (s0)) ;
++	sum = vget_lane_f32 (vpadd_f32 (half, half), 0) ;
++#else
++	float	s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f ;
++
++	for ( ; k + 4 <= count ; k += 4)
++	{	s0 += a [k] * b [k] ;
++		s1 += a [k + 1] * b [k + 1] ;
++		s2 += a [k + 2] * b [k + 2] ;
++		s3 += a [k + 3] * b [k + 3] ;
++		} ;
++	sum = (s0 + s1) + (s2 + s3) ;
++#endif
++	for ( ; k < count ; k++)
++		sum += a [k] * b [k] ;
++
++	return sum ;
++} /* dot_product */
++
++/* As calc_output_single, but scaled, from the row of this position. */
++static inline double
++calc_output_cached (SINC_FILTER *filter, increment_t increment, increment_t start_filter_index)
++{	ROW_CACHE	*cache = &filter->cache ;
++	COEFF_ROW	*row = cache->row + cache->next ;
++	float		*coeffs = cache->coeffs + (size_t) cache->next * cache->stride ;
++
++	if (++ cache->next == cache->rows)
++		cache->next = 0 ;
++
++	if (row->start_filter_index != start_filter_index)
++	{	/* A position just below 1.0 can round up to a whole sample. */
++		if (start_filter_index >= increment)
++			return cache->scale * calc_output_single (filter, increment, start_filter_index) ;
++		row_make (filter, row, coeffs, increment, start_filter_index) ;
++		} ;
++
++	/* The buffer does not reach back that far: see calc_output_single. */
++	if (row->left > filter->b_current)
++		return cache->scale * calc_output_single (filter, increment, start_filter_index) ;
++
++	return dot_product (coeffs, filter->buffer + filter->b_current - row->left, row->count) ;
++} /* calc_output_cached */
++
+ static SRC_ERROR
+ sinc_mono_vari_process (SRC_STATE *state, SRC_DATA *data)
+ {	SINC_FILTER *filter ;
+-	double		input_index, src_ratio, count, float_increment, terminate, rem ;
++	double		input_index, src_ratio, count, float_increment, terminate, rem, step ;
+ 	increment_t	increment, start_filter_index ;
+-	int			half_filter_chan_len, samples_in_hand ;
++	int			half_filter_chan_len, samples_in_hand, use_cache ;
+ 
+ 	if (state->private_data == NULL)
+ 		return SRC_ERR_NO_PRIVATE ;
+@@ -468,6 +650,15 @@ sinc_mono_vari_process (SRC_STATE *state, SRC_DATA *data)
+ 
+ 	terminate = 1.0 / src_ratio + 1e-20 ;
+ 
++	/* Only for a ratio that stays the same in the main loop. */
++	use_cache = ! (fabs (state->last_ratio - data->src_ratio) > 1e-10) ;
++	if (use_cache && filter->cache.src_ratio != src_ratio)
++		row_cache_init (filter, src_ratio, double_to_fp (filter->index_inc * (src_ratio < 1.0 ? src_ratio : 1.0))) ;
++	use_cache = use_cache && filter->cache.rows > 0 ;
++	float_increment = filter->index_inc * (src_ratio < 1.0 ? src_ratio : 1.0) ;
++	increment = double_to_fp (float_increment) ;
++	step = 1.0 / src_ratio ;
++
+ 	/* Main processing loop. */
+ 	while (filter->out_gen < filter->out_count)
+ 	{
+@@ -492,13 +683,32 @@ sinc_mono_vari_process (SRC_STATE *state, SRC_DATA *data)
+ 		if (filter->out_count > 0 && fabs (state->last_ratio - data->src_ratio) > 1e-10)
+ 			src_ratio = state->last_ratio + filter->out_gen * (data->src_ratio - state->last_ratio) / filter->out_count ;
+ 
++		if (use_cache && filter->b_real_end < 0 && filter->b_current < filter->b_end)
++		{	/* The steps below, for as long as the samples in hand last. */
++			int	last = filter->b_end - half_filter_chan_len ;
++
++			while (filter->out_gen < filter->out_count && filter->b_current < last)
++			{	start_filter_index = double_to_fp (input_index * float_increment) ;
++				data->data_out [filter->out_gen ++] =
++					(float) calc_output_cached (filter, increment, start_filter_index) ;
++
++				input_index += step ;
++				rem = fmod_one (input_index) ;
++				filter->b_current += psf_lrint (input_index - rem) ;
++				input_index = rem ;
++				} ;
++			continue ;
++			} ;
++
+ 		float_increment = filter->index_inc * (src_ratio < 1.0 ? src_ratio : 1.0) ;
+ 		increment = double_to_fp (float_increment) ;
+ 
+ 		start_filter_index = double_to_fp (input_index * float_increment) ;
+ 
+-		data->data_out [filter->out_gen] = (float) ((float_increment / filter->index_inc) *
+-										calc_output_single (filter, increment, start_filter_index)) ;
++		data->data_out [filter->out_gen] = (float) (use_cache ?
++										calc_output_cached (filter, increment, start_filter_index) :
++										(float_increment / filter->index_inc) *
++											calc_output_single (filter, increment, start_filter_index)) ;
+ 		filter->out_gen ++ ;
+ 
+ 		/* Figure out the next index. */
+@@ -1243,6 +1453,7 @@ sinc_close (SRC_STATE *state)
+ 				free (sinc->buffer) ;
+ 				sinc->buffer = NULL ;
+ 			}
++			row_cache_free (&sinc->cache) ;
+ 			free (sinc) ;
+ 			sinc = NULL ;
+ 		}
