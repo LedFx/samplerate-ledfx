@@ -131,7 +131,9 @@ These live in GitHub, not in this repo. Renovate's automerge relies on them:
 - Ruleset `main`: changes go through PRs (no approval needed), no force pushes
   or deletion, and the required checks (from GitHub Actions only) are
   `CI passed` and `Conventional PR title`. Repo admins can bypass it on a PR.
-  Never rename `CI passed`; add new gating jobs to its `needs` instead.
+  Never rename `CI passed`; add new gating jobs to its `needs` and to the list
+  in its script instead. It is green only when every job the plan asked for
+  succeeded, so a PR waits while GitHub has no macOS arm64 runner free.
 - Merges: squash only, with the PR title as the commit message.
 - `pypi` environment: deploys from `v*` tags only. PyPI's trusted publisher
   names this environment and `ci.yml`.

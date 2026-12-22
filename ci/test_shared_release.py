@@ -1,5 +1,6 @@
 """Consumer authority remains explicit around the pinned shared transaction."""
 
+import json
 import os
 import re
 import subprocess
@@ -143,9 +144,65 @@ def test_upload_sidecars_leave_frozen_inputs_unchanged(tmp_path: Path) -> None:
     assert {p.name: p.read_bytes() for p in original.iterdir()} == frozen
 
 
+def _ci_passed(plan: dict[str, str], results: dict[str, str]) -> tuple[bool, str]:
+    """Run the CI passed step on the given job results."""
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+    job = workflow.split("\n  ci-passed:\n", 1)[1].split("\n  publish-release:\n", 1)[0]
+    match = re.search(r"(?m)^        run: \|\n((?:^          .*\n|^\n)+)", job)
+    assert match is not None, "CI passed needs a script"
+    listed = re.search(r"(?m)^    needs: \[(.+)\]$", job)
+    assert listed is not None
+    needs = {
+        name: {"result": results[name], "outputs": plan if name == "plan" else {}}
+        for name in listed.group(1).split(", ")
+    }
+    done = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", textwrap.dedent(match.group(1))],
+        env={**os.environ, "NEEDS": json.dumps(needs)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done.returncode == 0, done.stdout + done.stderr
+
+
+def test_ci_passed_needs_every_planned_job_to_succeed() -> None:
+    wheels = ("build_wheels", "build_sdist", "test_armv7l")
+    everything = {"code": "true", "tests": "true", "build": "true", "version_only": ""}
+    full = dict.fromkeys(("plan", "lint", *wheels, "numpy_oldest"), "success")
+    full["test_linux"] = "skipped"
+    version_only = {**full, **dict.fromkeys(wheels, "skipped")}
+    tests_only = {**version_only, "test_linux": "success"}
+    prose = {**dict.fromkeys(full, "skipped"), "plan": "success"}
+
+    for plan, results in (
+        (everything, full),
+        ({**everything, "version_only": "true"}, version_only),
+        ({**everything, "build": "false"}, tests_only),
+        ({"code": "false", "tests": "false", "build": "false"}, prose),
+    ):
+        passed, output = _ci_passed(plan, results)
+        assert passed, output
+
+    # No hosted runner took the macOS arm64 wheels: the armv7l test, which needs
+    # every wheel, was skipped, and CI passed went green (2026-12-22).
+    for result in ("skipped", "", "success"):
+        results = {**full, "build_wheels": result, "test_armv7l": "skipped"}
+        passed, output = _ci_passed(everything, results)
+        assert not passed, output
+    for name in full:
+        for result in ("failure", "cancelled"):
+            passed, output = _ci_passed(everything, {**full, name: result})
+            assert not passed, output
+    # A failed plan has no outputs, so nothing looks planned.
+    passed, output = _ci_passed({}, {**prose, "plan": "failure"})
+    assert not passed, output
+
+
 if __name__ == "__main__":
     test_release_workflow_preserves_identity_gates_and_same_run_artifacts()
     test_pyproject_keeps_native_portable_matrix()
     with TemporaryDirectory() as directory:
         test_upload_sidecars_leave_frozen_inputs_unchanged(Path(directory))
-    print("3 shared publication contracts passed")
+    test_ci_passed_needs_every_planned_job_to_succeed()
+    print("4 shared publication contracts passed")
