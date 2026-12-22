@@ -81,3 +81,10 @@ def test_clone_and_reset_match_the_stereo_converter():
     del mono
     for _ in range(5):
         assert_same(mono_clone, stereo_clone, noise(rng, 735), 500 / 735)
+
+
+@pytest.mark.parametrize("converter", SINC)
+def test_very_loud_input_stays_finite(converter):
+    # Before it is scaled down, a sum at this ratio is 64 times the input.
+    out = samplerate.resample(np.full(20000, 1e37, np.float32), 1 / 64, converter)
+    np.testing.assert_allclose(out[150:-150], 1e37, rtol=1e-2)
