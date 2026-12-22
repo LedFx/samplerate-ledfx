@@ -298,29 +298,29 @@ class Resampler {
       const py::object &release_gil = py::none()) {
     InUseGuard guard(_in_use);
 
-    // accessors for the arrays
-    py::buffer_info inbuf = input.request();
+    // Not input.request(): it allocates a full buffer description per call.
+    const auto ndim = input.ndim();
 
     // set the number of channels
     int channels = 1;
-    if (inbuf.ndim == 2)
-      channels = inbuf.shape[1];
-    else if (inbuf.ndim > 2)
+    if (ndim == 2)
+      channels = input.shape(1);
+    else if (ndim > 2)
       throw std::domain_error("Input array should have at most 2 dimensions");
 
     if (channels != _channels || channels == 0)
       throw std::domain_error("Invalid number of channels in input data.");
     check_ratio(sr_ratio);
 
-    const auto in_frames = static_cast<size_t>(inbuf.shape[0]);
-    const auto *in_ptr = static_cast<const float *>(inbuf.ptr);
+    const auto in_frames = static_cast<size_t>(input.shape(0));
+    const float *in_ptr = input.data();
     size_t capacity = static_cast<size_t>(std::ceil(in_frames * sr_ratio)) +
                       OUTPUT_HEADROOM_FRAMES;
-    const bool release = should_release_gil(release_gil, inbuf.shape[0]);
+    const bool release = should_release_gil(release_gil, input.shape(0));
 
     // allocate output array
     std::vector<size_t> out_shape{capacity};
-    if (inbuf.ndim == 2) out_shape.push_back(static_cast<size_t>(channels));
+    if (ndim == 2) out_shape.push_back(static_cast<size_t>(channels));
     auto output = py::array_t<float, py::array::c_style>(out_shape);
 
     size_t frames_used = 0;
@@ -365,9 +365,8 @@ class Resampler {
 
     // create a shorter view of the array
     out_shape[0] = frames_gen;
-    py::buffer_info outbuf = output.request();
-    return py::array_t<float, py::array::c_style>(
-        out_shape, outbuf.strides, static_cast<float *>(outbuf.ptr), output);
+    return py::array_t<float, py::array::c_style>(out_shape, output.data(),
+                                                  output);
   }
 
   void set_ratio(double new_ratio) {

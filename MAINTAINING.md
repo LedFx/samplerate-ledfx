@@ -45,7 +45,7 @@ Its newest release, 0.2.2, is from 2021. We build `master`, which adds SSE2
 the module reports it as `0.2.2+git.<commit>`. Move back to a tag once a
 release has these.
 
-Fixes from unmerged upstream PRs live in [`external/patches/`](external/patches),
+Fixes from unmerged upstream PRs, and changes of our own, live in [`external/patches/`](external/patches),
 applied in order by FetchContent's patch step
 ([`external/apply_patches.cmake`](external/apply_patches.cmake)). Each patch
 starts with why it is there; delete it once upstream has the fix. If a
@@ -55,6 +55,7 @@ whether upstream merged it (delete it) or moved the code (refresh it).
 | Patch | Upstream | Why |
 | --- | --- | --- |
 | `0001-src_linear-previous-frame.patch` | PR #235 (issues #234, #208; PR #209 is the same fix, larger) | The linear converter read before the input buffer when its first call got one frame. |
+| `0002-src_sinc-cache-coefficient-rows.patch` | Ours, not offered yet | The mono sinc converters computed every filter coefficient again for every output sample. At a constant ratio such as 48 to 30 kHz they now keep the few sets that repeat: the same output to within float rounding, 5 to 12 times faster (`sinc_fastest` to 30 kHz on x86-64). |
 
 Upstream issues worked around in `src/samplerate.cpp` instead:
 
