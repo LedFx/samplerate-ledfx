@@ -376,7 +376,12 @@ jobs:
           uv run --no-sync pytest tests -m "not perf"
 
   # The one check branch protection requires. Every gating job belongs in
-  # needs; its name must never change.
+  # needs and in the script's list of what the plan runs; its name must never
+  # change.
+  #
+  # It compares each job with the plan, not only with "failure" and
+  # "cancelled": when no hosted runner took a wheel job, needs held neither,
+  # and this passed without the macOS arm64 wheels (2026-12-22).
   ci-passed:
     name: CI passed
     if: always()
@@ -385,9 +390,31 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Fail if any job failed or was cancelled
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
+      - name: Fail unless every planned job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          report=$(jq -r '
+            .plan.outputs as $plan
+            | ($plan.build == "true" and $plan.version_only != "true") as $wheels
+            | {
+                plan: true,
+                lint: ($plan.code == "true"),
+                build_wheels: $wheels,
+                build_sdist: $wheels,
+                test_armv7l: $wheels,
+                test_linux: ($plan.tests == "true" and $plan.build != "true"),
+                numpy_oldest: ($plan.tests == "true")
+              } as $planned
+            | to_entries[]
+            | (if $planned[.key] == false then "skipped" else "success" end) as $want
+            | "\(if .value.result == $want then "ok" else "BAD" end) \(.key): \(.value.result), expected \($want)"
+          ' <<< "$NEEDS")
+          echo "$report"
+          if grep -q '^BAD' <<< "$report"; then
+            echo "::error::A job this run planned did not succeed."
+            exit 1
+          fi
 
   # Release: tag v<version> only (release-please.yml creates it). Each job only
   # downloads the tested artifacts and publishes them.
