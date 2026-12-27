@@ -159,7 +159,7 @@ With [uv](https://docs.astral.sh/uv/) alone:
 
 ```sh
 uv sync --group test --group dev         # builds the extension
-uv run pytest -m "not perf"              # what CI runs; drop -m for timing benchmarks
+uv run pytest tests -m "not perf"        # what CI runs; drop -m for timing benchmarks
 uv run ruff check --fix                  # lint
 uv run ruff format                       # format
 ```

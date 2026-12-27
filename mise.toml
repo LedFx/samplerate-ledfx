@@ -25,4 +25,4 @@ run = "hk fix --all"
 
 [tasks.test]
 description = "Run the tests that CI runs"
-run = 'uv run pytest -m "not perf"'
+run = 'uv run pytest tests -m "not perf"'
