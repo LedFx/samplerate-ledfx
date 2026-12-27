@@ -14,7 +14,9 @@ This is the [LedFx](https://github.com/LedFx) team's maintained fork of
 depends on it, and upstream releases rarely, so the fork provides:
 
 - Prebuilt wheels for CPython 3.11–3.15 on Linux (x86_64, aarch64, and armv7l
-  for 32-bit Raspberry Pi OS), macOS (Intel, Apple Silicon) and Windows (x64).
+  for 32-bit Raspberry Pi OS), macOS (Intel, Apple Silicon) and Windows (x64),
+  including free-threaded 3.14 and 3.15 (but not free-threaded 3.15 on armv7l,
+  which is not supported yet).
 - Optional GIL release during resampling, for multi-threaded use.
 - Fixes for crashes and memory errors in the bindings and in libsamplerate
   itself (see [CHANGELOG.md](https://github.com/LedFx/samplerate-ledfx/blob/main/CHANGELOG.md)).
@@ -149,6 +151,19 @@ threads. A single object holds stream state, so using it from two threads at
 once raises `RuntimeError` instead of corrupting that state. While the GIL is
 released the input array is read without it: don't modify it from another
 thread during the call.
+
+On free-threaded Python (3.14t, 3.15t), importing `samplerate` leaves the GIL
+off. To resample in parallel, give each thread its own object. Once
+constructed, a shared object never crashes the interpreter:
+
+- A call while another thread is using it, `clone()` included, raises
+  `RuntimeError`, as with the GIL.
+- `CallbackResampler.ratio` may be set from any thread. The last value set
+  wins and applies from the next `read()`.
+
+Leave `release_gil` at its default there: with `False`, a garbage collection
+makes every thread wait until a long call ends. As above, don't let another
+thread modify an input array during a call.
 
 `samplerate.get_build_info()` reports the versions, compiler and settings the
 module was built with, for bug reports.
