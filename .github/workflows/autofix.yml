@@ -13,4 +13,4 @@ concurrency:
 
 jobs:
   autofix:
-    uses: LedFx/.github/.github/workflows/autofix.yml@c66ef9175042f150c77cf084748834022c25a6f9 # main
+    uses: LedFx/.github/.github/workflows/autofix.yml@ea319282feba6d8beb66dce629dbac1736f7eb19 # main

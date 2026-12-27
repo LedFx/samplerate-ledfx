@@ -1,4 +1,4 @@
-amends "hk:/git/github.com/LedFx/.github@c66ef9175042f150c77cf084748834022c25a6f9/hk/base.pkl"
+amends "hk:/git/github.com/LedFx/.github@ea319282feba6d8beb66dce629dbac1736f7eb19/hk/base.pkl"
 
 // Vendored upstream patches must stay byte-for-byte (git apply).
 exclude = List("external/patches/**")
