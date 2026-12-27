@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/LedFx/samplerate-ledfx/compare/v0.5.1...v0.6.0) (2026-12-27)
+
+
+### Features
+
+* support free-threaded Python 3.14 and 3.15 ([#70](https://github.com/LedFx/samplerate-ledfx/issues/70)) ([941db52](https://github.com/LedFx/samplerate-ledfx/commit/941db5203dd87b01f58df32a424fe67cf628c7dc))
+
 ## [0.5.1](https://github.com/LedFx/samplerate-ledfx/compare/v0.5.0...v0.5.1) (2026-12-22)
 
 
