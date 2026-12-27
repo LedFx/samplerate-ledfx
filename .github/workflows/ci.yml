@@ -251,7 +251,8 @@ jobs:
 
   # cibuildwheel skips testing armv7l (test-skip in pyproject.toml). Install
   # the wheels on Debian armhf, the base of 32-bit Raspberry Pi OS, under QEMU,
-  # with the system Python and apt's NumPy, as a Pi user would.
+  # with the system Python and apt's NumPy, as a Pi user would. On trixie the
+  # free-threaded 3.14 wheel gets the tests that need no NumPy as well.
   test_armv7l:
     name: Test armv7l wheel on Debian ${{ matrix.debian }}
     needs: [plan, build_wheels]
@@ -287,6 +288,21 @@ jobs:
             /venv/bin/pip install --no-index --find-links wheelhouse samplerate-ledfx
             /venv/bin/python -m pytest -p no:cacheprovider tests -m "not perf"
           '
+      # NumPy has no armv7l wheels on PyPI and Debian has no free-threaded
+      # NumPy, so this covers the import and Resampler, on a uv-managed Python.
+      - name: Load the free-threaded wheel
+        if: matrix.debian == 'trixie'
+        run: |
+          docker run --rm --platform linux/arm/v7 -v "$PWD:/src:ro" -w /src debian:trixie-slim sh -euxc '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends ca-certificates python3-venv
+            python3 -m venv /opt/uv
+            /opt/uv/bin/pip install -q uv==0.13.0
+            /opt/uv/bin/uv venv --seed --python 3.14t /venv
+            /venv/bin/pip install -q pytest
+            /venv/bin/pip install -q --no-index --no-deps --only-binary :all: --find-links wheelhouse samplerate-ledfx
+            /venv/bin/python -m pytest -p no:cacheprovider tests/test_free_threading.py
+          '
 
   # Changes to tests, uv.lock and mise's tools alone cannot change the compiled
   # wheels: build once from source on the oldest and newest Python instead of
@@ -302,7 +318,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.15"]
+        python: ["3.11", "3.15", "3.15t"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -102,7 +102,8 @@ constexpr int SRC_ERR_BAD_CHANNEL_COUNT = 11;
 // with multi-threaded performance (allowing parallelism for large data).
 // Empirically chosen based on benchmarks showing that at 1000 frames, the GIL
 // overhead is < 1% of total execution time for even the fastest converter types.
-long gil_release_threshold_frames = 1000;
+// Atomic: without the GIL, a thread may resample while another sets it.
+std::atomic<long> gil_release_threshold_frames{1000};
 
 namespace py = pybind11;
 using namespace pybind11::literals;
@@ -236,7 +237,8 @@ void error_handler(int errnum) {
 // could otherwise drive the same SRC_STATE at once (or free it mid-call).
 // Concurrent use of one stateful resampler is a caller bug; raise instead of
 // corrupting state. A mutex could deadlock: the holder needs the GIL to grow
-// the output buffer, and a waiter may be holding it.
+// the output buffer, and a waiter may be holding it. Free-threaded Python has
+// no GIL to keep threads apart in the first place.
 class InUseGuard {
  public:
   explicit InUseGuard(std::atomic<bool> &flag) : _flag(flag) {
@@ -394,6 +396,15 @@ thread_local CallbackResampler *active_reader = nullptr;
 
 }  // namespace
 
+// CallbackResampler.ratio, which one thread may set while another reads. The GIL
+// is enough where there is one. An atomic there would keep the module from
+// loading on ARMv6 (Pi Zero): it has no 8-byte atomics without libatomic.
+#ifdef Py_GIL_DISABLED
+using shared_ratio = std::atomic<double>;
+#else
+using shared_ratio = double;
+#endif
+
 class CallbackResampler {
  private:
   SRC_STATE *_state = nullptr;
@@ -404,7 +415,7 @@ class CallbackResampler {
   mutable std::atomic<bool> _in_use{false};
 
  public:
-  double _ratio = 0.0;
+  shared_ratio _ratio{0.0};
   int _converter_type = 0;
   size_t _channels = 0;
 
@@ -436,21 +447,27 @@ class CallbackResampler {
   }
 
   // copy constructor
+  // Takes the guard before copying any member: a read() on another thread
+  // replaces the buffer. The guard lasts until the delegated constructor is done.
   CallbackResampler(const CallbackResampler &r)
+      : CallbackResampler(r, InUseGuard(r._in_use)) {}
+
+ private:
+  CallbackResampler(const CallbackResampler &r, const InUseGuard &)
       : _callback(r._callback),
         // libsamplerate keeps reading the last callback buffer across read()
         // calls, and the cloned state points into it too: keep it alive.
         _current_buffer(r._current_buffer),
         _buffer_ndim(r._buffer_ndim),
-        _ratio(r._ratio),
+        _ratio(static_cast<double>(r._ratio)),
         _converter_type(r._converter_type),
         _channels(r._channels) {
-    InUseGuard guard(r._in_use);
     int _err_num = 0;
     _state = src_clone(r._state, &_err_num);
     if (_state == nullptr) error_handler(_err_num);
   }
 
+ public:
   // move constructor
   CallbackResampler(CallbackResampler &&r)
       : _state(r._state),
@@ -458,7 +475,7 @@ class CallbackResampler {
         _current_buffer(std::move(r._current_buffer)),
         _buffer_ndim(r._buffer_ndim),
         _callback_error(std::move(r._callback_error)),
-        _ratio(r._ratio),
+        _ratio(static_cast<double>(r._ratio)),
         _converter_type(r._converter_type),
         _channels(r._channels) {
     r._state = nullptr;
@@ -488,8 +505,10 @@ class CallbackResampler {
   py::array_t<float, py::array::c_style> read(
       size_t frames, const py::object &release_gil = py::none()) {
     InUseGuard guard(_in_use);
-    // ratio is writable from Python; libsamplerate would take a NaN
-    check_ratio(_ratio);
+    // ratio is writable from Python; libsamplerate would take a NaN. Read it
+    // once, so that the value checked is the value used.
+    const double ratio = _ratio;
+    check_ratio(ratio);
 
     // allocate output array
     std::vector<size_t> out_shape{frames, _channels};
@@ -504,7 +523,7 @@ class CallbackResampler {
     // which resampler is reading (restored afterwards, for nested reads).
     auto do_callback_read = [&]() {
       auto *outer = std::exchange(active_reader, this);
-      size_t gen = src_callback_read(_state, _ratio, (long)frames,
+      size_t gen = src_callback_read(_state, ratio, (long)frames,
                                      static_cast<float *>(outbuf.ptr));
       active_reader = outer;
       return std::make_pair(gen, gen == 0 ? src_error(_state) : 0);
@@ -697,7 +716,9 @@ py::array_t<float, py::array::c_style> resample(
 
 namespace sr = samplerate;
 
-PYBIND11_MODULE(samplerate, m) {
+// The module works without the GIL: InUseGuard keeps two threads out of one
+// resampler, and nothing else is shared but the threshold above.
+PYBIND11_MODULE(samplerate, m, py::mod_gil_not_used()) {
   m.doc() =
       "A simple python wrapper library around libsamplerate";  // optional
                                                                // module
@@ -710,7 +731,7 @@ PYBIND11_MODULE(samplerate, m) {
   }, "Set the minimum number of frames required to release the GIL in 'auto' mode.");
 
   m.def("get_gil_release_threshold", []() {
-    return gil_release_threshold_frames;
+    return gil_release_threshold_frames.load();
   }, "Get the minimum number of frames required to release the GIL in 'auto' mode.");
 
   m.def("get_build_info", []() {
@@ -752,7 +773,7 @@ PYBIND11_MODULE(samplerate, m) {
     info["pointer_size_bits"] = sizeof(void*) * 8;
     // Float size sanity check
     info["float_size_bytes"] = sizeof(float);
-    info["gil_release_threshold"] = gil_release_threshold_frames;
+    info["gil_release_threshold"] = gil_release_threshold_frames.load();
     return info;
   }, R"doc(
 Get detailed build information for debugging purposes.
@@ -939,8 +960,10 @@ dict
       .def("__enter__", &sr::CallbackResampler::__enter__,
            py::return_value_policy::reference_internal)
       .def("__exit__", &sr::CallbackResampler::__exit__)
-      .def_readwrite(
-          "ratio", &sr::CallbackResampler::_ratio,
+      .def_property(
+          "ratio",
+          [](const sr::CallbackResampler &r) -> double { return r._ratio; },
+          [](sr::CallbackResampler &r, double ratio) { r._ratio = ratio; },
           "Conversion ratio = output sample rate / input sample rate.")
       .def_readonly("converter_type", &sr::CallbackResampler::_converter_type,
                     "Converter type.")

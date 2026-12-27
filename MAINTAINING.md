@@ -33,7 +33,7 @@ and runs only what they can break:
 | --- | --- |
 | Prose only: `*.md`, `*.rst` at the top level, `docs/` | Nothing (CI passed is green) |
 | Repo metadata: other workflows, `renovate.json`, release-please and hk config, `examples/` | Lint |
-| `tests/`, `uv.lock`, `mise.toml` or `mise.lock` | Lint, tests on Linux (Python 3.11 and 3.15), oldest NumPy |
+| `tests/`, `uv.lock`, `mise.toml` or `mise.lock` | Lint, tests on Linux (Python 3.11, 3.15 and 3.15t), oldest NumPy |
 | Anything else, including `src/`, `external/`, build files, `pyproject.toml`, new paths, or `ci.yml` itself | Everything: every wheel, the sdist, oldest NumPy |
 
 Tags, the weekly schedule and manual runs always run everything. When you add
@@ -162,6 +162,14 @@ The tests depend on nothing that needs a wheel per Python beyond NumPy, so a
 new CPython only waits for NumPy. uvloop and winloop were dropped: the asyncio
 perf tests measure GIL release in executor threads, which no event loop
 changes.
+
+Free-threaded CPython 3.14 and 3.15 get wheels of their own (`cp314t`,
+`cp315t`), each built for that one version. cp315t armv7l is skipped: NumPy
+2.5.2 moved its array fields there, and pybind11 3.1.0 reads them at the old
+place (pybind/pybind11#6200). Drop the `skip` entry in `[tool.cibuildwheel]`
+with the first pybind11 release that has the fix. On armv7l, CI's
+free-threaded check is `tests/test_free_threading.py` on 3.14t without NumPy,
+so it does not reach `CallbackResampler`.
 
 ## Shared publication verification
 
