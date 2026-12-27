@@ -55,9 +55,11 @@ jobs:
           # version-scope diffs PRs against origin/main: merge refs carry no
           # parents without full history.
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: false
+          version: 2026.12.7
+          install_args: uv
+          cache: false
       - id: wheels
         uses: LedFx/release-ci/actions/plan@f95668c5d2394bf64c8084575a1596527c96ac23 # v0.4.4
       - id: version_scope
@@ -170,9 +172,11 @@ jobs:
         with:
           platforms: arm
 
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: false
+          version: 2026.12.7
+          install_args: uv
+          cache: false
       - name: Build and test wheels
         shell: bash
         env:
@@ -202,9 +206,11 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: false # output is published; don't restore a cache
+          version: 2026.12.7
+          install_args: uv
+          cache: false # output is published; don't restore a cache
 
       # `uv build` builds the sdist, then a wheel *from* the sdist, so a file
       # missing from MANIFEST.in fails here instead of on a user's machine.
@@ -298,9 +304,11 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: false
+          version: 2026.12.7
+          install_args: uv
+          cache: false
 
       - name: Build and install
         env:
@@ -328,9 +336,11 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: false
+          version: 2026.12.7
+          install_args: uv
+          cache: false
 
       - name: Build and install with the oldest NumPy
         run: |
@@ -358,9 +368,11 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: false
+          version: 2026.12.7
+          install_args: uv
+          cache: false
 
       - name: Build and install
         run: uv sync --python 3.15 --group test
