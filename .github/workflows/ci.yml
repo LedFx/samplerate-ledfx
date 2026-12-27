@@ -28,7 +28,8 @@ jobs:
   #   prose only (README, docs)      -> nothing runs
   #   repo metadata (other workflows, bot/lint config, examples)
   #                                  -> lint (actionlint, zizmor, ...)
-  #   tests/ or uv.lock              -> lint, quick Linux tests, oldest NumPy
+  #   tests/, uv.lock, mise.toml or mise.lock
+  #                                  -> lint, quick Linux tests, oldest NumPy
   #   anything else (src/, external/, build files, pyproject.toml, unknown
   #   paths, or this workflow)       -> everything, every wheel
   # Tags, the weekly schedule and manual runs always run everything.
@@ -55,9 +56,11 @@ jobs:
           # version-scope diffs PRs against origin/main: merge refs carry no
           # parents without full history.
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: false
+          version: 2026.12.7
+          install_args: uv
+          cache: false
       - id: wheels
         uses: LedFx/release-ci/actions/plan@f95668c5d2394bf64c8084575a1596527c96ac23 # v0.4.4
       - id: version_scope
@@ -113,11 +116,11 @@ jobs:
           code=true tests=true build=true
           if [ -n "$files" ] && ! grep -qx '.github/workflows/ci.yml' <<< "$files"; then
             prose='^(docs/|[^/]+\.(md|rst)$)'
-            meta='^(docs/|[^/]+\.(md|rst)$|\.github/|examples/|renovate\.json$|release-please-config\.json$|\.release-please-manifest\.json$|\.pre-commit-config\.yaml$|\.gitignore$|\.git-blame-ignore-revs$|\.python-version$)'
+            meta='^(docs/|[^/]+\.(md|rst)$|\.github/|examples/|renovate\.json$|release-please-config\.json$|\.release-please-manifest\.json$|hk\.pkl$|\.gitignore$|\.git-blame-ignore-revs$|\.python-version$)'
             # here-strings, not pipes: grep -q exiting early + pipefail would read as "no match"
             grep -qvE "$prose" <<< "$files" || code=false
             grep -qvE "$meta" <<< "$files" || tests=false
-            grep -qvE "$meta|^tests/|^uv\.lock$" <<< "$files" || build=false
+            grep -qvE "$meta|^tests/|^uv\.lock$|^mise\.(toml|lock)$" <<< "$files" || build=false
           fi
           {
             echo "code=$code"
@@ -126,11 +129,11 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "### Plan: code=$code tests=$tests build=$build" >> "$GITHUB_STEP_SUMMARY"
 
-  # Fast lint gate before any build spend: the prek hook set contributors run
-  # locally (`uv run prek run --all-files`), zizmor and actionlint included.
+  # Fast lint gate before any build spend: the checks contributors run locally
+  # (`mise run check`), zizmor and actionlint included.
   # autofix.ci runs in parallel and pushes fixes; its push re-runs this.
   lint:
-    name: Lint (prek)
+    name: Lint
     needs: plan
     if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -141,10 +144,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: false
-      - run: uv run --frozen --only-group dev prek run --all-files --show-diff-on-failure
+          version: 2026.12.7
+          cache: false
+      # Or a missing macOS or Windows entry would first show in a wheel job,
+      # perhaps a release's.
+      - run: mise lock --check --platform linux-x64,linux-arm64,macos-arm64,macos-x64,windows-x64
+      - run: mise run check
       - name: Shared publication wiring contracts
         run: python3 ci/test_shared_release.py
 
@@ -169,9 +176,11 @@ jobs:
         with:
           platforms: arm
 
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: false
+          version: 2026.12.7
+          install_args: uv
+          cache: false
       - name: Build and test wheels
         shell: bash
         env:
@@ -201,9 +210,11 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: false # output is published; don't restore a cache
+          version: 2026.12.7
+          install_args: uv
+          cache: false # output is published; don't restore a cache
 
       # `uv build` builds the sdist, then a wheel *from* the sdist, so a file
       # missing from MANIFEST.in fails here instead of on a user's machine.
@@ -293,8 +304,9 @@ jobs:
             /venv/bin/python -m pytest -p no:cacheprovider tests/test_free_threading.py
           '
 
-  # Tests-only and lock-only changes cannot change the compiled wheels: build
-  # once from source on the oldest and newest Python instead of every wheel.
+  # Changes to tests, uv.lock and mise's tools alone cannot change the compiled
+  # wheels: build once from source on the oldest and newest Python instead of
+  # every wheel.
   test_linux:
     name: Test (Linux, py${{ matrix.python }})
     needs: [plan, lint]
@@ -313,9 +325,11 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: false
+          version: 2026.12.7
+          install_args: uv
+          cache: false
 
       - name: Build and install
         env:
@@ -343,9 +357,11 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: false
+          version: 2026.12.7
+          install_args: uv
+          cache: false
 
       - name: Build and install with the oldest NumPy
         run: |
@@ -373,9 +389,11 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: false
+          version: 2026.12.7
+          install_args: uv
+          cache: false
 
       - name: Build and install
         run: uv sync --python 3.15 --group test

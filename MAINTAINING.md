@@ -15,12 +15,13 @@ that, and CI's sdist job builds the sdist with networking disabled to keep it so
 
 | What | How | Who acts |
 | --- | --- | --- |
-| GitHub Actions, uv.lock, Python deps, prek hooks | Renovate, from the org preset `github>LedFx/renovate-config`. Non-majors automerge on green CI after 14 days; majors wait 30 days and need a person. | Renovate; majors reviewed by a maintainer |
+| GitHub Actions, uv.lock, Python deps, the tools in mise.toml | Renovate, from the org preset `github>LedFx/renovate-config`. Non-majors automerge on green CI after 14 days; majors wait 30 days and need a person. | Renovate; majors reviewed by a maintainer |
 | pybind11 | Renovate bumps the `pybind11==` build requirement in `pyproject.toml`. Never automerged: it changes the compiled wheel. | Maintainer reviews |
 | libsamplerate | Tracks `master` by commit (see below); Renovate bumps the commit. Never automerged. | Maintainer reviews |
 | Upstream fork | Renovate bumps the marker below when `tuxu/python-samplerate` moves. The PR is the prompt to review upstream. | Maintainer reviews |
 | New NumPy / Python releases | Weekly scheduled CI builds and tests every wheel against the newest NumPy, plus NumPy nightly on the newest CPython. | Whoever sees the red run |
-| Lint and workflow security | prek (ruff, actionlint, zizmor, ...) on every PR and weekly; autofix.ci pushes what it can fix. | CI, autofix.ci |
+| Shared checks | Renovate bumps the commit of [LedFx/.github](https://github.com/LedFx/.github) in `hk.pkl` and `autofix.yml`. Never automerged: what is there runs in every LedFx repository. | Maintainer reviews |
+| Lint and workflow security | hk (ruff, actionlint, zizmor, ...) on every PR and weekly; autofix.ci pushes what it can fix. | CI, autofix.ci |
 | Releases | release-please keeps a release PR open. | Maintainer merges it |
 
 ## What CI runs
@@ -31,8 +32,8 @@ and runs only what they can break:
 | Change | Runs |
 | --- | --- |
 | Prose only: `*.md`, `*.rst` at the top level, `docs/` | Nothing (CI passed is green) |
-| Repo metadata: other workflows, `renovate.json`, release-please and prek config, `examples/` | Lint |
-| `tests/` or `uv.lock` | Lint, tests on Linux (Python 3.11, 3.15 and 3.15t), oldest NumPy |
+| Repo metadata: other workflows, `renovate.json`, release-please and hk config, `examples/` | Lint |
+| `tests/`, `uv.lock`, `mise.toml` or `mise.lock` | Lint, tests on Linux (Python 3.11, 3.15 and 3.15t), oldest NumPy |
 | Anything else, including `src/`, `external/`, build files, `pyproject.toml`, new paths, or `ci.yml` itself | Everything: every wheel, the sdist, oldest NumPy |
 
 Tags, the weekly schedule and manual runs always run everything. When you add

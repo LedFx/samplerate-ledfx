@@ -170,11 +170,33 @@ module was built with, for bug reports.
 
 ## Development
 
+With [uv](https://docs.astral.sh/uv/) alone:
+
 ```sh
 uv sync --group test --group dev         # builds the extension
-uv run pytest -m "not perf"              # what CI runs; drop -m for timing benchmarks
-uv run prek run --all-files              # lint: ruff, actionlint, zizmor, ...
+uv run pytest tests -m "not perf"        # what CI runs; drop -m for timing benchmarks
+uv run ruff check --fix                  # lint
+uv run ruff format                       # format
 ```
+
+CI runs the other checks (actionlint, zizmor, ...), and autofix.ci commits what
+it can repair to your pull request.
+
+To run all of them yourself, install [mise](https://mise.jdx.dev). It provides
+uv and the other tools, in the versions that CI uses:
+
+```sh
+mise install
+mise run setup                           # the same uv sync as above
+mise run check                           # ruff, actionlint, zizmor, ...
+mise run fix                             # repairs what can be repaired
+mise run test                            # the same pytest as above
+mise exec -- hk install --mise           # optional: git checks each commit
+```
+
+The checks run in [hk](https://hk.jdx.dev), which has no build for Intel Macs.
+There, `check` and `fix` don't work: use the uv commands, and leave the other
+checks to CI.
 
 PR titles follow [Conventional Commits](https://www.conventionalcommits.org/);
 releases are cut by release-please. See [MAINTAINING.md](https://github.com/LedFx/samplerate-ledfx/blob/main/MAINTAINING.md) for

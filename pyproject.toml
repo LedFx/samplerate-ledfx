@@ -46,11 +46,8 @@ Upstream = "https://github.com/tuxu/python-samplerate"
 wheel-build = ["cibuildwheel[uv]==4.3.5"]
 dev = [
     "setuptools>=80",
-    # Lint tools, run by prek (.pre-commit-config.yaml) from this lock.
-    "prek>=0.5.3",
+    # hk's ruff steps run this one, from uv.lock.
     "ruff==0.17.6",
-    "actionlint-py==1.7.12.25",
-    "shellcheck-py==0.11.0.1",
 ]
 test = [
   "pytest",
@@ -95,6 +92,9 @@ cache-keys = [
 [tool.ruff]
 target-version = "py311"
 extend-exclude = ["docs/conf.py"]
+
+[tool.ruff.format]
+exclude = ["*.md"] # as in CI, which formats only Python files
 
 
 [[tool.release-ci.targets]]

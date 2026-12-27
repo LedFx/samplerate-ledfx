@@ -1,5 +1,5 @@
-# zizmor configuration. The lint gate (.pre-commit-config.yaml) runs zizmor
-# with --min-severity high: findings below `high` are advisory.
+# zizmor configuration. The lint gate (hk.pkl) runs zizmor with
+# --min-severity high: findings below `high` are advisory.
 #
 # - dangerous-triggers/lint-notify.yml: the reviewed, safe shape of
 #   workflow_run. The default-branch version always runs, it never checks out
