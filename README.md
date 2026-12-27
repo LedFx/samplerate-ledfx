@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/pypi/l/samplerate-ledfx.svg)](https://github.com/LedFx/samplerate-ledfx/blob/main/LICENSE.rst)
 [![CI](https://github.com/LedFx/samplerate-ledfx/actions/workflows/ci.yml/badge.svg)](https://github.com/LedFx/samplerate-ledfx/actions/workflows/ci.yml)
 
-Python bindings for [libsamplerate](https://libsndfile.github.io/libsamplerate/)     
+Python bindings for [libsamplerate](https://libsndfile.github.io/libsamplerate/)
 (Secret Rabbit Code), Erik de Castro Lopo's high-quality sample rate converter,
 built with [pybind11](https://github.com/pybind/pybind11) and NumPy.
 
