@@ -102,7 +102,8 @@ constexpr int SRC_ERR_BAD_CHANNEL_COUNT = 11;
 // with multi-threaded performance (allowing parallelism for large data).
 // Empirically chosen based on benchmarks showing that at 1000 frames, the GIL
 // overhead is < 1% of total execution time for even the fastest converter types.
-long gil_release_threshold_frames = 1000;
+// Atomic: without the GIL, a thread may resample while another sets it.
+std::atomic<long> gil_release_threshold_frames{1000};
 
 namespace py = pybind11;
 using namespace pybind11::literals;
@@ -697,7 +698,9 @@ py::array_t<float, py::array::c_style> resample(
 
 namespace sr = samplerate;
 
-PYBIND11_MODULE(samplerate, m) {
+// The module works without the GIL: InUseGuard keeps two threads out of one
+// resampler, and nothing else is shared but the threshold above.
+PYBIND11_MODULE(samplerate, m, py::mod_gil_not_used()) {
   m.doc() =
       "A simple python wrapper library around libsamplerate";  // optional
                                                                // module
@@ -710,7 +713,7 @@ PYBIND11_MODULE(samplerate, m) {
   }, "Set the minimum number of frames required to release the GIL in 'auto' mode.");
 
   m.def("get_gil_release_threshold", []() {
-    return gil_release_threshold_frames;
+    return gil_release_threshold_frames.load();
   }, "Get the minimum number of frames required to release the GIL in 'auto' mode.");
 
   m.def("get_build_info", []() {
@@ -752,7 +755,7 @@ PYBIND11_MODULE(samplerate, m) {
     info["pointer_size_bits"] = sizeof(void*) * 8;
     // Float size sanity check
     info["float_size_bytes"] = sizeof(float);
-    info["gil_release_threshold"] = gil_release_threshold_frames;
+    info["gil_release_threshold"] = gil_release_threshold_frames.load();
     return info;
   }, R"doc(
 Get detailed build information for debugging purposes.
