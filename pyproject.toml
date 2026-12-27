@@ -27,6 +27,7 @@ classifiers=[
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
   "Programming Language :: Python :: 3.15",
+  "Programming Language :: Python :: Free Threading :: 2 - Beta",
   "Topic :: Scientific/Engineering",
   "Topic :: Multimedia :: Sound/Audio",
 ]
@@ -68,9 +69,12 @@ markers = [
 test-groups = ["test"]
 test-command = "pytest {project}/tests -m \"not perf\""
 build-frontend = "build[uv]"
-build = ["cp311-*", "cp312-*", "cp313-*", "cp314-*", "cp315-*"]
+build = ["cp311-*", "cp312-*", "cp313-*", "cp314-*", "cp314t-*", "cp315-*", "cp315t-*"]
 # Skip 32-bit x86 and musllinux wheels
-skip = ["*-win32", "*-manylinux_i686", "*-musllinux*"]
+# NumPy 2.5.2 moved its array fields on 32-bit free-threaded Python 3.15, which
+# pybind11 3.1.0 does not know (pybind/pybind11#6200): the wheel would crash.
+# Drop the skip with the first pybind11 release that has the fix.
+skip = ["*-win32", "*-manylinux_i686", "*-musllinux*", "cp315t-manylinux_armv7l"]
 # armv7l builds under QEMU, and PyPI has no armv7l NumPy wheels, so testing
 # there would build NumPy from source; CI tests it on Debian armhf instead.
 test-skip = "*armv7l*"
