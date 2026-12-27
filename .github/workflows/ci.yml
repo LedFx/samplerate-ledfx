@@ -113,7 +113,7 @@ jobs:
           code=true tests=true build=true
           if [ -n "$files" ] && ! grep -qx '.github/workflows/ci.yml' <<< "$files"; then
             prose='^(docs/|[^/]+\.(md|rst)$)'
-            meta='^(docs/|[^/]+\.(md|rst)$|\.github/|examples/|renovate\.json$|release-please-config\.json$|\.release-please-manifest\.json$|\.pre-commit-config\.yaml$|\.gitignore$|\.git-blame-ignore-revs$|\.python-version$)'
+            meta='^(docs/|[^/]+\.(md|rst)$|\.github/|examples/|renovate\.json$|release-please-config\.json$|\.release-please-manifest\.json$|hk\.pkl$|mise\.(toml|lock)$|\.gitignore$|\.git-blame-ignore-revs$|\.python-version$)'
             # here-strings, not pipes: grep -q exiting early + pipefail would read as "no match"
             grep -qvE "$prose" <<< "$files" || code=false
             grep -qvE "$meta" <<< "$files" || tests=false
@@ -126,11 +126,11 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "### Plan: code=$code tests=$tests build=$build" >> "$GITHUB_STEP_SUMMARY"
 
-  # Fast lint gate before any build spend: the prek hook set contributors run
-  # locally (`uv run prek run --all-files`), zizmor and actionlint included.
+  # Fast lint gate before any build spend: the checks contributors run locally
+  # (`mise run check`), zizmor and actionlint included.
   # autofix.ci runs in parallel and pushes fixes; its push re-runs this.
   lint:
-    name: Lint (prek)
+    name: Lint
     needs: plan
     if: needs.plan.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -141,10 +141,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: false
-      - run: uv run --frozen --only-group dev prek run --all-files --show-diff-on-failure
+          version: 2026.12.7
+          cache: false
+      - run: mise run check
       - name: Shared publication wiring contracts
         run: python3 ci/test_shared_release.py
 
