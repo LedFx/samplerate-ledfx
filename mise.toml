@@ -1,3 +1,5 @@
+min_version = "2026.10.25"
+
 [settings]
 lockfile = true
 minimum_release_age = "14d"
