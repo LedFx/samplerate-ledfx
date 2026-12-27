@@ -150,7 +150,7 @@ jobs:
           cache: false
       # Or a missing macOS or Windows entry would first show in a wheel job,
       # perhaps a release's.
-      - run: mise lock --check
+      - run: mise lock --check --platform linux-x64,linux-arm64,macos-arm64,macos-x64,windows-x64
       - run: mise run check
       - name: Shared publication wiring contracts
         run: python3 ci/test_shared_release.py
