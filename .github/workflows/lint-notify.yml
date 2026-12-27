@@ -50,8 +50,10 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           lint="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" \
-            --jq '.jobs[] | select(.name == "Lint") | {id, conclusion} | tostring')"
-          echo "lint=$lint" >> "$GITHUB_OUTPUT"
+            --jq '.jobs[] | select(.name == "Lint" or .name == "Lint (prek)") | {id, conclusion} | tostring')"
+          # "Lint (prek)" is its name in runs from before mise and hk. A run
+          # with no such job yields nothing; fromJSON('') would fail.
+          echo "lint=${lint:-"{}"}" >> "$GITHUB_OUTPUT"
           echo "lint job: $lint"
 
       - name: Gate on lint failure
