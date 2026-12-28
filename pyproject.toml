@@ -72,8 +72,8 @@ build = ["cp311-*", "cp312-*", "cp313-*", "cp314-*", "cp314t-*", "cp315-*", "cp3
 # pybind11 3.1.0 does not know (pybind/pybind11#6200): the wheel would crash.
 # Drop the skip with the first pybind11 release that has the fix.
 skip = ["*-win32", "*-manylinux_i686", "*-musllinux*", "cp315t-manylinux_armv7l"]
-# armv7l builds under QEMU, and PyPI has no armv7l NumPy wheels, so testing
-# there would build NumPy from source; CI tests it on Debian armhf instead.
+# PyPI has no armv7l NumPy wheels, so testing in the build container would build
+# NumPy from source; CI tests armv7l on Debian armhf instead.
 test-skip = "*armv7l*"
 
 [tool.uv]
@@ -107,11 +107,12 @@ platform = "linux"
 arch = "aarch64"
 runner = "ubuntu-24.04-arm"
 
-# 32-bit Raspberry Pi OS (armhf), built under QEMU
+# 32-bit Raspberry Pi OS (armhf). Most arm64 runners execute 32-bit Arm code
+# themselves; ci.yml sets up QEMU on those that don't.
 [[tool.release-ci.targets]]
 platform = "linux"
 arch = "armv7l"
-runner = "ubuntu-latest"
+runner = "ubuntu-24.04-arm"
 
 [[tool.release-ci.targets]]
 platform = "windows"

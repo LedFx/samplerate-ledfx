@@ -1,3 +1,5 @@
+import sysconfig
+
 import numpy as np
 import pytest
 
@@ -151,3 +153,12 @@ def test_CallbackResampler_clone(data, converter_type, ratio=2.0):
 def test_converter_type(input_obj, expected_type):
     ret = samplerate._internals.get_converter_type(input_obj)
     assert ret == expected_type
+
+
+@pytest.mark.skipif(
+    sysconfig.get_config_var("MULTIARCH") != "arm-linux-gnueabihf",
+    reason="for 32-bit Arm",
+)
+def test_build_info_names_32_bit_arm():
+    # Not armv8l or aarch64, as the 64-bit kernel of the build machine may say.
+    assert samplerate.get_build_info()["target_arch"] in ("armv6l", "armv7l")
