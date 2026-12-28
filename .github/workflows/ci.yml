@@ -37,10 +37,11 @@ jobs:
   #                                  -> lint, quick Linux tests, oldest NumPy
   #   anything else (src/, external/, build files, pyproject.toml, unknown
   #   paths, or this workflow)       -> everything, every wheel
-  # On main a version-only release builds no wheels. Tags, the weekly schedule
-  # and manual runs always run everything. The merge queue runs less: lint,
-  # Linux tests on the oldest and newest Python and the Windows wheel. The push
-  # to main of a commit it tested runs the rest.
+  # A release's version bump builds no wheels: on a pull request, in the merge
+  # queue or on main. Outside the queue it still tests the oldest NumPy. Tags,
+  # the weekly schedule and manual runs always run everything. The merge queue
+  # runs less: lint, Linux tests on the oldest and newest Python and the Windows
+  # wheel. The push to main of a commit it tested runs what it left out.
   plan:
     name: Plan
     runs-on: ubuntu-latest
@@ -75,9 +76,9 @@ jobs:
           install_args: uv
           cache: false
       - id: wheels
-        uses: LedFx/release-ci/actions/plan@f95668c5d2394bf64c8084575a1596527c96ac23 # v0.4.4
+        uses: LedFx/release-ci/actions/plan@1bed663727b7594455291a8c983126d02c821aa5 # v0.6.0
       - id: version_scope
-        uses: LedFx/release-ci/actions/version-scope@f95668c5d2394bf64c8084575a1596527c96ac23 # v0.4.4
+        uses: LedFx/release-ci/actions/version-scope@1bed663727b7594455291a8c983126d02c821aa5 # v0.6.0
         with:
           package-name: samplerate-ledfx
           versioned-manifests: |
@@ -596,7 +597,7 @@ jobs:
         id: prepare
         env:
           GH_TOKEN: ${{ steps.release-token.outputs.token }}
-        uses: LedFx/release-ci/actions/release@f95668c5d2394bf64c8084575a1596527c96ac23 # v0.4.4
+        uses: LedFx/release-ci/actions/release@1bed663727b7594455291a8c983126d02c821aa5 # v0.6.0
         with:
           phase: prepare
           project: release-tools
@@ -615,7 +616,7 @@ jobs:
         id: upload
         env:
           GH_TOKEN: ${{ steps.release-token.outputs.token }}
-        uses: LedFx/release-ci/actions/release@f95668c5d2394bf64c8084575a1596527c96ac23 # v0.4.4
+        uses: LedFx/release-ci/actions/release@1bed663727b7594455291a8c983126d02c821aa5 # v0.6.0
         with:
           phase: check-upload
           project: release-tools
@@ -637,7 +638,7 @@ jobs:
       - name: Verify provenance and finalize existing GitHub draft
         env:
           GH_TOKEN: ${{ steps.release-token.outputs.token }}
-        uses: LedFx/release-ci/actions/release@f95668c5d2394bf64c8084575a1596527c96ac23 # v0.4.4
+        uses: LedFx/release-ci/actions/release@1bed663727b7594455291a8c983126d02c821aa5 # v0.6.0
         with:
           phase: finalize
           project: release-tools
