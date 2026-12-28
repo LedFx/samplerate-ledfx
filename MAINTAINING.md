@@ -43,6 +43,7 @@ paths deliberately run everything.
 The armv7l jobs use GitHub's arm64 runners. Most of them execute 32-bit Arm code
 themselves. On the others the jobs set up QEMU and take a few times as long.
 
+## libsamplerate
 
 Its newest release, 0.2.2, is from 2021. We build `master`, which adds SSE2
 `lrint()` on x86-64 and CMake fixes (output is bit-identical to 0.2.2), and
