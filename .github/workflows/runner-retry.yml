@@ -63,6 +63,10 @@ jobs:
           attempt="$(jq -r .attempt <<< "$run")"
           branch="$(jq -r .branch <<< "$run")"
           event="$(jq -r .event <<< "$run")"
+          if [ "$event" = merge_group ]; then
+            echo "Run $RUN_ID is a run of the merge queue; not re-running it."
+            exit 0
+          fi
           workflow="$(jq -r .workflow <<< "$run")"
           if [ "$event/$branch" != push/main ]; then
             newest="$(gh api -X GET "repos/$REPO/actions/workflows/$workflow/runs" \
