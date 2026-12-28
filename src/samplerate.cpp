@@ -58,6 +58,12 @@
 #ifndef CMAKE_VERSION
 #define CMAKE_VERSION "unknown"
 #endif
+#if defined(__arm__) && defined(__ARM_ARCH)
+// CMake's answer is the kernel's, and a 64-bit kernel says armv8l or aarch64
+// also when all it runs is 32-bit Arm code. The compiler knows its target.
+#undef TARGET_ARCH
+#define TARGET_ARCH "armv" PYBIND11_TOSTRING(__ARM_ARCH) "l"
+#endif
 #ifndef TARGET_ARCH
 #define TARGET_ARCH "unknown"
 #endif
