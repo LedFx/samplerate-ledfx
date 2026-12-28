@@ -173,8 +173,21 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      # Most of GitHub's arm64 runners execute 32-bit Arm code themselves, some
+      # fail with "exec format error". QEMU is registered only on those: it
+      # would take precedence over the processor, and is about five times slower.
+      - name: Check for native 32-bit Arm
+        id: aarch32
         if: matrix.arch == 'armv7l'
+        run: |
+          if docker run --rm --platform linux/arm/v7 debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad true; then
+            echo "native=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "native=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: QEMU (armv7l)
+        if: matrix.arch == 'armv7l' && steps.aarch32.outputs.native != 'true'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm
 
@@ -252,14 +265,14 @@ jobs:
           if-no-files-found: error
 
   # cibuildwheel skips testing armv7l (test-skip in pyproject.toml). Install
-  # the wheels on Debian armhf, the base of 32-bit Raspberry Pi OS, under QEMU,
-  # with the system Python and apt's NumPy, as a Pi user would. On trixie the
+  # the wheels on Debian armhf, the base of 32-bit Raspberry Pi OS, with the
+  # system Python and apt's NumPy, as a Pi user would. On trixie the
   # free-threaded 3.14 wheel gets the tests that need no NumPy as well.
   test_armv7l:
     name: Test armv7l wheel on Debian ${{ matrix.debian }}
     needs: [plan, build_wheels]
     if: needs.plan.outputs.build == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     permissions:
       contents: read
@@ -274,9 +287,20 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cibw-wheels-ubuntu-latest-armv7l
+          name: cibw-wheels-ubuntu-24.04-arm-armv7l
           path: wheelhouse
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      # As for the wheels above
+      - name: Check for native 32-bit Arm
+        id: aarch32
+        run: |
+          if docker run --rm --platform linux/arm/v7 debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad true; then
+            echo "native=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "native=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: QEMU (armv7l)
+        if: steps.aarch32.outputs.native != 'true'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm
       - name: Install and test the wheel
