@@ -1,5 +1,5 @@
-# zizmor configuration. The lint gate (hk.pkl) runs zizmor with
-# --min-severity high: findings below `high` are advisory.
+# zizmor configuration. Any finding fails the lint gate (hk.pkl). An exception is
+# one rule for one file, with its reason:
 #
 # - dangerous-triggers/lint-notify.yml: the reviewed, safe shape of
 #   workflow_run. The default-branch version always runs, it never checks out
@@ -13,7 +13,12 @@
 # - dangerous-triggers/runner-retry.yml: workflow_run that checks out nothing
 #   and sends only run and job ids to the API; it re-runs CI jobs no hosted
 #   runner picked up.
+# - ref-version-mismatch/autofix.yml: it names a commit of LedFx/.github's main,
+#   which moves on.
 rules:
+  ref-version-mismatch:
+    ignore:
+      - autofix.yml
   dangerous-triggers:
     ignore:
       - runner-retry.yml

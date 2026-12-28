@@ -7,7 +7,7 @@ on:
   pull_request:
   # Weekly run: wheel tests install the newest NumPy/pytest, so this catches
   # dependency drift (e.g. the NumPy 2.4 resize break) between releases, and
-  # new zizmor audits through the lint job.
+  # newly known faults in the actions through the lint job.
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
@@ -152,6 +152,8 @@ jobs:
       # perhaps a release's.
       - run: mise lock --check --platform linux-x64,linux-arm64,macos-arm64,macos-x64,windows-x64
       - run: mise run check
+        env:
+          ZIZMOR_GITHUB_TOKEN: ${{ github.token }} # it may only read
       - name: Shared publication wiring contracts
         run: python3 ci/test_shared_release.py
 
@@ -485,7 +487,7 @@ jobs:
           pattern: cibw-*
           merge-multiple: true
           path: dist/
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
