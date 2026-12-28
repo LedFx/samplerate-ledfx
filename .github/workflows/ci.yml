@@ -5,6 +5,7 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  merge_group: # an entry of main's merge queue
   # Weekly run: wheel tests install the newest NumPy/pytest, so this catches
   # dependency drift (e.g. the NumPy 2.4 resize break) between releases, and
   # newly known faults in the actions through the lint job.
@@ -15,7 +16,11 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Each push to main has a group of its own: a newer run replaces a waiting
+  # one, and after the merge queue it would not run that one's jobs.
+  group: >-
+    ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' &&
+    github.ref == 'refs/heads/main' && github.sha || '' }}
   # Never cancel main or tag runs: tags publish.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -24,7 +29,7 @@ jobs:
   # skipped by paths-ignore never reports, so the required "CI passed" check
   # would wait forever. Skipped jobs count as passed.
   #
-  # From the files a PR (or a push to main) changes, by what they can break:
+  # From the files a change touches, by what they can break:
   #   prose only (README, docs)      -> nothing runs
   #   repo metadata (other workflows, bot/lint config, examples)
   #                                  -> lint (actionlint, zizmor, ...)
@@ -32,22 +37,30 @@ jobs:
   #                                  -> lint, quick Linux tests, oldest NumPy
   #   anything else (src/, external/, build files, pyproject.toml, unknown
   #   paths, or this workflow)       -> everything, every wheel
-  # Tags, the weekly schedule and manual runs always run everything.
+  # On main a version-only release builds no wheels. Tags, the weekly schedule
+  # and manual runs always run everything. The merge queue runs less: lint,
+  # Linux tests on the oldest and newest Python and the Windows wheel. The push
+  # to main of a commit it tested runs the rest.
   plan:
     name: Plan
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read # the merge queue's run on a commit pushed to main
       contents: read
       pull-requests: read # lists the PR's changed files
     outputs:
-      code: ${{ steps.plan.outputs.code }} # lint
-      tests: ${{ steps.plan.outputs.tests }} # tests without building wheels
-      build: ${{ steps.plan.outputs.build }} # every wheel and the sdist
+      # One for each job, under the job's own name.
+      lint: ${{ steps.plan.outputs.lint }}
+      build_wheels: ${{ steps.plan.outputs.build_wheels }}
+      build_sdist: ${{ steps.plan.outputs.build_sdist }}
+      test_armv7l: ${{ steps.plan.outputs.test_armv7l }}
+      test_linux: ${{ steps.plan.outputs.test_linux }}
+      numpy_oldest: ${{ steps.plan.outputs.numpy_oldest }}
+      pythons: ${{ steps.plan.outputs.pythons }} # test_linux
+      matrix: ${{ steps.plan.outputs.matrix }} # build_wheels
       version: ${{ steps.plan.outputs.version }}
       release: ${{ steps.plan.outputs.release }}
-      version_only: ${{ steps.version_scope.outputs.version-only }}
-      matrix: ${{ steps.wheels.outputs.matrix }}
       wheel-plan: ${{ steps.wheels.outputs.wheel-plan }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,6 +92,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
+          MATRIX: ${{ steps.wheels.outputs.matrix }}
+          VERSION_ONLY: ${{ steps.version_scope.outputs.version-only }}
         run: |
           version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
           # PR-controlled on PR runs; it ends up in outputs and release names.
@@ -102,11 +117,19 @@ jobs:
           # previous_filename: a file moved out of src/ is still a code change.
           # Plain assignments, so a failed API call fails this step (bash -e)
           # and with it CI passed, rather than reading as "nothing changed".
-          files=""
+          files="" range=""
           if [ -n "$PR" ]; then
             files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')
+          elif [[ "$EVENT" == merge_group ]]; then
+            # With main, not merge_group.base_sha: that is the entry ahead in
+            # the queue, and a green entry takes those ahead into main with
+            # it, also a failed one. Prose behind code must still build.
+            range="main...$AFTER"
           elif [[ "$EVENT" == push && "$REF" == refs/heads/main && ! "$BEFORE" =~ ^0+$ ]]; then
-            compare=$(gh api "repos/$REPO/compare/$BEFORE...$AFTER")
+            range="$BEFORE...$AFTER"
+          fi
+          if [ -n "$range" ]; then
+            compare=$(gh api "repos/$REPO/compare/$range")
             # The compare API lists at most 300 files: past that, run everything.
             if [ "$(jq '.files | length' <<< "$compare")" -lt 300 ]; then
               files=$(jq -r '.files[] | .filename, (.previous_filename // empty)' <<< "$compare")
@@ -122,20 +145,56 @@ jobs:
             grep -qvE "$meta" <<< "$files" || tests=false
             grep -qvE "$meta|^tests/|^uv\.lock$|^mise\.(toml|lock)$" <<< "$files" || build=false
           fi
-          {
-            echo "code=$code"
-            echo "tests=$tests"
-            echo "build=$build"
-          } >> "$GITHUB_OUTPUT"
-          echo "### Plan: code=$code tests=$tests build=$build" >> "$GITHUB_STEP_SUMMARY"
+
+          # From here on, one answer for each job.
+          lint=$code
+          build_wheels=$build
+          [ "$VERSION_ONLY" != true ] || build_wheels=false # no answer means no
+          build_sdist=$build_wheels
+          test_armv7l=$build_wheels
+          test_linux=false
+          [[ "$tests" != true || "$build" == true ]] || test_linux=true
+          numpy_oldest=$tests
+          pythons='["3.11", "3.15", "3.15t"]'
+          matrix=$MATRIX
+
+          if [[ "$EVENT" == merge_group ]]; then
+            # What two pull requests can break together. A build tests from
+            # source and makes one Windows wheel.
+            [ "$build_wheels" != true ] || test_linux=true
+            build_sdist=false test_armv7l=false numpy_oldest=false
+            pythons='["3.11", "3.15"]'
+            matrix=$(jq -c '.include |= map(select(.platform == "windows"))' <<< "$MATRIX")
+          elif [[ "$EVENT" == push && "$REF" == refs/heads/main ]]; then
+            # The queue's run on this very commit. Its "CI passed", not the
+            # run's conclusion: the queue merges as soon as that check is green.
+            queue_run=$(gh api -X GET "repos/$REPO/actions/workflows/ci.yml/runs" -f head_sha="$AFTER" -f event=merge_group \
+              --jq '.workflow_runs[0].id // empty') || queue_run=
+            if [ -n "$queue_run" ] && passed=$(gh api --paginate "repos/$REPO/actions/runs/$queue_run/jobs" \
+                  --jq '.jobs[] | select(.name == "CI passed" and .conclusion == "success") | .id') && [ -n "$passed" ]; then
+              echo "::notice::The merge queue tested this commit in run $queue_run"
+              # What it left out.
+              lint=false
+              pythons='["3.15t"]'
+              matrix=$(jq -c '.include |= map(select(.platform != "windows"))' <<< "$MATRIX")
+            fi
+          fi
+
+          jobs=("lint=$lint" "build_wheels=$build_wheels" "build_sdist=$build_sdist"
+            "test_armv7l=$test_armv7l" "test_linux=$test_linux" "numpy_oldest=$numpy_oldest")
+          printf '%s\n' "${jobs[@]}" "pythons=$pythons" "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "### Plan: ${jobs[*]}" >> "$GITHUB_STEP_SUMMARY"
 
   # Fast lint gate before any build spend: the checks contributors run locally
   # (`mise run check`), zizmor and actionlint included.
   # autofix.ci runs in parallel and pushes fixes; its push re-runs this.
+  # Main after the merge queue skips it and still builds, so the jobs that need
+  # it ask for its success, or that the plan left it out. Not !failure(): a job
+  # that no runner took ends as cancelled.
   lint:
     name: Lint
     needs: plan
-    if: needs.plan.outputs.code == 'true'
+    if: needs.plan.outputs.lint == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -160,7 +219,10 @@ jobs:
   build_wheels:
     name: Build wheels on ${{ matrix.runner }}
     needs: [plan, lint]
-    if: needs.plan.outputs.build == 'true' && needs.plan.outputs.version_only != 'true'
+    if: >-
+      !cancelled() &&
+      (needs.lint.result == 'success' || needs.plan.outputs.lint == 'false') &&
+      needs.plan.outputs.build_wheels == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
@@ -201,7 +263,10 @@ jobs:
   build_sdist:
     name: Build and test source distribution
     needs: [plan, lint]
-    if: needs.plan.outputs.build == 'true' && needs.plan.outputs.version_only != 'true'
+    if: >-
+      !cancelled() &&
+      (needs.lint.result == 'success' || needs.plan.outputs.lint == 'false') &&
+      needs.plan.outputs.build_sdist == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -258,7 +323,9 @@ jobs:
   test_armv7l:
     name: Test armv7l wheel on Debian ${{ matrix.debian }}
     needs: [plan, build_wheels]
-    if: needs.plan.outputs.build == 'true'
+    if: >-
+      !cancelled() && needs.build_wheels.result == 'success' &&
+      needs.plan.outputs.test_armv7l == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -308,11 +375,14 @@ jobs:
 
   # Changes to tests, uv.lock and mise's tools alone cannot change the compiled
   # wheels: build once from source on the oldest and newest Python instead of
-  # every wheel.
+  # every wheel. The merge queue does this for every build.
   test_linux:
     name: Test (Linux, py${{ matrix.python }})
     needs: [plan, lint]
-    if: needs.plan.outputs.tests == 'true' && needs.plan.outputs.build != 'true'
+    if: >-
+      !cancelled() &&
+      (needs.lint.result == 'success' || needs.plan.outputs.lint == 'false') &&
+      needs.plan.outputs.test_linux == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -320,7 +390,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.15", "3.15t"]
+        python: ${{ fromJSON(needs.plan.outputs.pythons) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -346,7 +416,10 @@ jobs:
   numpy_oldest:
     name: Test oldest supported NumPy
     needs: [plan, lint]
-    if: needs.plan.outputs.tests == 'true'
+    if: >-
+      !cancelled() &&
+      (needs.lint.result == 'success' || needs.plan.outputs.lint == 'false') &&
+      needs.plan.outputs.numpy_oldest == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -412,7 +485,7 @@ jobs:
           uv run --no-sync pytest tests -m "not perf"
 
   # The one check branch protection requires. Every gating job belongs in
-  # needs and in the script's list of what the plan runs; its name must never
+  # needs and has a plan output of its own name; this check's name must never
   # change.
   #
   # It compares each job with the plan, not only with "failure" and
@@ -432,18 +505,8 @@ jobs:
         run: |
           report=$(jq -r '
             .plan.outputs as $plan
-            | ($plan.build == "true" and $plan.version_only != "true") as $wheels
-            | {
-                plan: true,
-                lint: ($plan.code == "true"),
-                build_wheels: $wheels,
-                build_sdist: $wheels,
-                test_armv7l: $wheels,
-                test_linux: ($plan.tests == "true" and $plan.build != "true"),
-                numpy_oldest: ($plan.tests == "true")
-              } as $planned
             | to_entries[]
-            | (if $planned[.key] == false then "skipped" else "success" end) as $want
+            | (if $plan[.key] == "false" then "skipped" else "success" end) as $want
             | "\(if .value.result == $want then "ok" else "BAD" end) \(.key): \(.value.result), expected \($want)"
           ' <<< "$NEEDS")
           echo "$report"

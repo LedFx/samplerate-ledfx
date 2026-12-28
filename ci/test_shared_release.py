@@ -168,18 +168,21 @@ def _ci_passed(plan: dict[str, str], results: dict[str, str]) -> tuple[bool, str
 
 def test_ci_passed_needs_every_planned_job_to_succeed() -> None:
     wheels = ("build_wheels", "build_sdist", "test_armv7l")
-    everything = {"code": "true", "tests": "true", "build": "true", "version_only": ""}
-    full = dict.fromkeys(("plan", "lint", *wheels, "numpy_oldest"), "success")
-    full["test_linux"] = "skipped"
-    version_only = {**full, **dict.fromkeys(wheels, "skipped")}
-    tests_only = {**version_only, "test_linux": "success"}
-    prose = {**dict.fromkeys(full, "skipped"), "plan": "success"}
+    jobs = ("lint", *wheels, "test_linux", "numpy_oldest")
 
+    def planned(*names: str) -> tuple[dict[str, str], dict[str, str]]:
+        plan = {job: "true" if job in names else "false" for job in jobs}
+        results = {job: "success" if job in names else "skipped" for job in jobs}
+        return plan, {"plan": "success", **results}
+
+    everything, full = planned("lint", *wheels, "numpy_oldest")
+    prose = planned()[1]
     for plan, results in (
         (everything, full),
-        ({**everything, "version_only": "true"}, version_only),
-        ({**everything, "build": "false"}, tests_only),
-        ({"code": "false", "tests": "false", "build": "false"}, prose),
+        planned("lint", "test_linux", "numpy_oldest"),  # tests only
+        planned("lint", "build_wheels", "test_linux"),  # the merge queue
+        planned(*wheels, "numpy_oldest"),  # main after the queue
+        planned(),  # prose
     ):
         passed, output = _ci_passed(plan, results)
         assert passed, output

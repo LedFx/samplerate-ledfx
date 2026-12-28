@@ -36,6 +36,16 @@ and runs only what they can break:
 | `tests/`, `uv.lock`, `mise.toml` or `mise.lock` | Lint, tests on Linux (Python 3.11, 3.15 and 3.15t), oldest NumPy |
 | Anything else, including `src/`, `external/`, build files, `pyproject.toml`, new paths, or `ci.yml` itself | Everything: every wheel, the sdist, oldest NumPy |
 
+A release PR that changes only the version and changelog builds no wheels on
+`main`.
+
+With a merge queue on `main`, a PR's own checks stay the full test. The queue
+runs less: lint, tests on Linux (Python 3.11 and 3.15) and, for a change that
+needs a build, the Windows wheel. The push to `main` of a commit the queue
+tested runs what the queue left out: the other wheels, the sdist, the armv7l
+tests, the oldest NumPy and, for a change to the tests alone, 3.15t. So a
+failure there shows on `main`, after the merge.
+
 Tags, the weekly schedule and manual runs always run everything. When you add
 a file that needs no build, extend the patterns in the plan step; unknown
 paths deliberately run everything.
@@ -117,7 +127,11 @@ marks a breaking change.
 1. release-please keeps a `chore(main): release X.Y.Z` PR open with the
    version bump (pyproject.toml, uv.lock) and CHANGELOG.md. Edit its notes
    in the PR if needed.
-2. Merge it. release-please tags `vX.Y.Z` and creates a draft GitHub release.
+2. Merge it. With the
+   [merge queue](https://github.com/LedFx/.github/blob/main/docs/merge-queue.md),
+   add it when the queue is empty: what is queued ahead of it would be in the
+   release but not in its notes. release-please tags `vX.Y.Z` and creates a
+   draft GitHub release.
 3. The tag runs CI: it builds and tests every wheel and the sdist, publishes
    to PyPI through trusted publishing (with attestations) from the `pypi`
    environment, then attaches the files to the draft release and publishes it.
@@ -135,9 +149,13 @@ These live in GitHub, not in this repo. Renovate's automerge relies on them:
 - Ruleset `main`: changes go through PRs (no approval needed), no force pushes
   or deletion, and the required checks (from GitHub Actions only) are
   `CI passed` and `Conventional PR title`. Repo admins can bypass it on a PR.
-  Never rename `CI passed`; add new gating jobs to its `needs` and to the list
-  in its script instead. It is green only when every job the plan asked for
-  succeeded, so a PR waits while GitHub has no macOS arm64 runner free.
+  Never rename `CI passed`; add new gating jobs to its `needs`, each with a
+  plan output of its own name. It is green only when every job the plan asked
+  for succeeded, so a PR waits while GitHub has no macOS arm64 runner free.
+- [Merge queue](https://github.com/LedFx/.github/blob/main/docs/merge-queue.md):
+  with it on `main`, a green PR is added to the queue (**Merge when ready**)
+  and merges once both required checks pass there too. The queue has no macOS
+  job, so it doesn't wait for those runners.
 - Merges: squash only, with the PR title as the commit message.
 - `pypi` environment: deploys from `v*` tags only. PyPI's trusted publisher
   names this environment and `ci.yml`.
