@@ -36,15 +36,17 @@ and runs only what they can break:
 | `tests/`, `uv.lock`, `mise.toml` or `mise.lock` | Lint, tests on Linux (Python 3.11, 3.15 and 3.15t), oldest NumPy |
 | Anything else, including `src/`, `external/`, build files, `pyproject.toml`, new paths, or `ci.yml` itself | Everything: every wheel, the sdist, oldest NumPy |
 
-A release PR that changes only the version and changelog builds no wheels on
-`main`.
+A release PR that changes only the version and changelog builds no wheels, on
+the PR, in the merge queue or on `main`. Outside the queue it still tests the
+oldest NumPy.
 
-With a merge queue on `main`, a PR's own checks stay the full test. The queue
+With a merge queue on `main`, a PR still runs what the table says. The queue
 runs less: lint, tests on Linux (Python 3.11 and 3.15) and, for a change that
 needs a build, the Windows wheel. The push to `main` of a commit the queue
 tested runs what the queue left out: the other wheels, the sdist, the armv7l
 tests, the oldest NumPy and, for a change to the tests alone, 3.15t. So a
-failure there shows on `main`, after the merge.
+failure there shows on `main`, after the merge. For a release PR that is the
+oldest NumPy test alone.
 
 Tags, the weekly schedule and manual runs always run everything. When you add
 a file that needs no build, extend the patterns in the plan step; unknown
